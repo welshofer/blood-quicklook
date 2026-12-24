@@ -1,0 +1,3 @@
+Workspace {
+    members: ["std", "pkg/syntax", "editors/quicklook"]
+}

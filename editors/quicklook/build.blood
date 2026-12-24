@@ -1,0 +1,87 @@
+/// Build from the repository root with `blood run editors/quicklook/build.blood`.
+namespace blood_preview_build
+
+priv const SOURCE: str = "editors/quicklook"
+priv const TARGET: str = "editors/quicklook/target"
+priv const APP: str = "editors/quicklook/target/Blood Quick Look.app"
+priv const EXTENSION: str = "editors/quicklook/target/Blood Quick Look.app/Contents/PlugIns/BloodPreview.appex"
+
+priv struct BuildError {
+    priv message: str
+}
+
+priv fn run(program: str, args: Vec<str>) -> () needs { std.sys.Process } fails { BuildError } {
+    let command = std.sys.command(program)
+    for arg in args { std.sys.arg(mut command, arg) }
+    try {
+        let _ = std.sys.Process.run(command)?
+    } catch {
+        std.sys.IoError { .. } => fail BuildError { message: "Could not start $program." },
+        std.sys.Nonzero { output } => fail BuildError {
+            message: "$program failed:\n${output.stdout}\n${output.stderr}"
+        },
+    }
+}
+
+priv fn compile(files: Vec<str>, extra: Vec<str>, output: str) -> () needs { std.sys.Process } fails { BuildError } {
+    let args: Vec<str> = [
+        "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
+        "-mmacosx-version-min=15.0", "-I$TARGET", "$SOURCE/Preview.m",
+    ]
+    for file in files { args.push(file.clone()) }
+    args.push("$TARGET/libHighlight.a")
+    for arg in extra { args.push(arg.clone()) }
+    args.push("-framework")
+    args.push("Cocoa")
+    args.push("-framework")
+    args.push("QuickLookUI")
+    args.push("-o")
+    args.push(output.clone())
+    run("/usr/bin/xcrun", args)?
+}
+
+priv fn copy(source: str, destination: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(source)?
+    std.sys.Fs.write(destination, bytes)?
+}
+
+priv fn build() -> () needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { BuildError, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$APP/Contents/MacOS")?
+    std.sys.Fs.make_dir_all("$EXTENSION/Contents/MacOS")?
+    run("blood", [
+        "build", "blood_preview.highlight", "--emit", "staticlib",
+        "--emit-header", "$TARGET/Highlight.h", "-o", "$TARGET/libHighlight.a",
+    ])?
+    compile(["$SOURCE/PreviewTests.m"], [], "$TARGET/PreviewTests")?
+    run("$TARGET/PreviewTests", [])?
+    compile(["$SOURCE/App.m"], ["-framework", "UniformTypeIdentifiers"], "$APP/Contents/MacOS/BloodQuickLook")?
+    compile([], ["-fapplication-extension", "-e", "_NSExtensionMain"], "$EXTENSION/Contents/MacOS/BloodPreview")?
+    copy("$SOURCE/App-Info.plist", "$APP/Contents/Info.plist")?
+    copy("$SOURCE/Extension-Info.plist", "$EXTENSION/Contents/Info.plist")?
+    for bundle in [EXTENSION, APP] {
+        run("/usr/bin/plutil", ["-lint", "$bundle/Contents/Info.plist"])?
+        run("/usr/bin/codesign", [
+            "--force", "--sign", "-", "--entitlements", "$SOURCE/Preview.entitlements", bundle.clone(),
+        ])?
+    }
+    run("/usr/bin/codesign", ["--verify", "--deep", "--strict", APP])?
+    std.sys.Stdio.eprintln("Built $APP\nMove it to ~/Applications, open it once, then enable Blood Preview in System Settings.")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            build()?
+            0
+        } catch {
+            BuildError { message } => {
+                std.sys.Stdio.eprintln(message)
+                1
+            },
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("Could not read or write the Quick Look build. Run from the Blood repository root.")
+                1
+            },
+        }
+    }
+}

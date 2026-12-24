@@ -1,0 +1,36 @@
+namespace blood_preview
+
+test "preview highlights Blood and preserves multiline string state" {
+    let source = "pub fn main() {\n    let text = \"\"\"first\nsecond\"\"\"\n    // note\n    let n = 42\n}\n"
+    let bytes = std.bytes.of_str(source)
+    let tones: Vec<u8> = []
+    for _ in 0..bytes.len() { tones.push(255) }
+    assert highlight(bytes.view_of(), mut tones.items.slice_mut(0, tones.len()))
+    assert tones[0] == 1
+    assert tones[source.find("main")?] == 6
+    assert tones[source.find("second")?] == 2
+    assert tones[source.find("//")?] == 3
+    assert tones[source.find("42")?] == 4
+    assert tones[source.find("\n")?] == 0
+}
+
+test "preview accepts empty text and keeps UTF-8 character tones intact" {
+    let empty: Vec<u8> = []
+    let none: Vec<u8> = []
+    assert highlight(empty.view_of(), mut none.items.slice_mut(0, 0))
+    let source = std.bytes.of_str("let text = \"\u{1f331}\"\r\n")
+    let tones: Vec<u8> = []
+    for _ in 0..source.len() { tones.push(0) }
+    assert highlight(source.view_of(), mut tones.items.slice_mut(0, tones.len()))
+    for i in 12..16 { assert tones[i] == 2 }
+}
+
+test "preview rejects malformed UTF-8 and short output before writing" {
+    let invalid: Vec<u8> = [255]
+    let tones: Vec<u8> = [99]
+    assert !highlight(invalid.view_of(), mut tones.items.slice_mut(0, 1))
+    assert tones[0] == 99
+    let valid = std.bytes.of_str("pub")
+    assert !highlight(valid.view_of(), mut tones.items.slice_mut(0, 1))
+    assert tones[0] == 99
+}

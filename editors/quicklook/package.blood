@@ -1,0 +1,7 @@
+Package {
+    name: "blood_preview"
+    entry: "blood_preview_build.main"
+    caps: [.Fs, .Process, .Env, .Stdio]
+    deps: [Dep { name: "syntax", source: .Path { path: "../../pkg/syntax" } }]
+    ffi: Ffi { symbols: ["blood_preview_highlight"] }
+}

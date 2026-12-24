@@ -1,0 +1,41 @@
+/// Quick Look's C boundary. Offsets and output tones are UTF-8 bytes, not UTF-16 indices.
+namespace blood_preview
+
+priv fn tone_id(tone: syntax.Tone) -> u8 {
+    match tone {
+        .Keyword => 1,
+        .StringLit => 2,
+        .Comment => 3,
+        .Number => 4,
+        .Type => 5,
+        .Function => 6,
+        _ => 0,
+    }
+}
+
+/// Fill one tone per source byte. Return false for invalid UTF-8 or an undersized output.
+@export("blood_preview_highlight")
+pub fn highlight(source: [u8], mut tones: [u8]) -> bool {
+    if tones.len() < source.len() { return false }
+    let text = try {
+        std.text.from_utf8_slice(source)?
+    } catch {
+        std.Malformed { .. } => return false,
+    }
+    for i in 0..source.len() { tones[i] = 0 }
+    let lexer = syntax.start("blood")
+    let spans: Vec<syntax.Span> = []
+    let start: u64 = 0
+    for end in 0..=text.len() {
+        if end == text.len() || text.byte(end) == '\n' {
+            spans.clear()
+            syntax.lex_line(mut lexer, text[start..end], mut spans)
+            for span in spans {
+                let tone = tone_id(span.tone)
+                for i in span.start..span.end { tones[start + i] = tone }
+            }
+            start = end + 1
+        }
+    }
+    true
+}
